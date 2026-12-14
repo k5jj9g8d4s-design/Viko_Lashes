@@ -5,508 +5,128 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Viko_Lashes</title>
 
-<script type="module">
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-  import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-  import { getFirestore, doc, setDoc, getDoc, updateDoc, collection, query, where, getDocs, deleteDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
-
-  // ==========================================
-  // ⚠️ ВСТАВЬТЕ СЮДА ВАШ firebaseConfig
-  // ==========================================
-  const firebaseConfig = {
-    apiKey: "ВАШ_API_KEY",
-    authDomain: "ВАШ_ПРОЕКТ.firebaseapp.com",
-    projectId: "ВАШ_ПРОЕКТ",
-    storageBucket: "ВАШ_ПРОЕКТ.appspot.com",
-    messagingSenderId: "ВАШ_ID",
-    appId: "ВАШ_APP_ID"
-  };
-
-  const app = initializeApp(firebaseConfig);
-  const auth = getAuth(app);
-  const db = getFirestore(app);
-
-  window.hardcodedBookings = [
-    { date: "2026-12-13", time: "14:20" },
-    { date: "2026-12-19", time: "10:00" },
-    { date: "2026-12-19", time: "14:20" },
-    { date: "2026-12-20", time: "10:00" },
-    { date: "2026-12-20", time: "14:20" },
-    { date: "2026-12-22", time: "14:00" },
-    { date: "2026-12-23", time: "14:00" },
-    { date: "2026-12-27", time: "10:00" }
-  ];
-
-  const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwQRkIftzZb61uif6tUYF40mGYbC6sgZsiF1lhV7CycR7xqp-vXSKH80CzThP9EfDT8fQ/exec";
-
-  let currentUser = null;
-  let userProfile = null;
-  let userBooking = null;
-
-  const authModal = document.getElementById("authModal");
-  const authForm = document.getElementById("authForm");
-  const authTitle = document.getElementById("authTitle");
-  const authSubmitBtn = document.getElementById("authSubmitBtn");
-  const authSwitchLink = document.getElementById("authSwitchLink");
-  const registerFields = document.getElementById("registerFields");
-  const passwordStrength = document.getElementById("passwordStrength");
-  let isLoginMode = true;
-
-  let generatedCode = null;
-  let smsAttempts = 0;
-  let tempUserData = {};
-
-  authSwitchLink.addEventListener("click", (e) => {
-    e.preventDefault();
-    isLoginMode = !isLoginMode;
-    authTitle.textContent = isLoginMode ? "Вход" : "Регистрация";
-    authSubmitBtn.textContent = isLoginMode ? "Войти" : "Зарегистрироваться";
-    authSwitchLink.textContent = isLoginMode ? "Нет аккаунта? Зарегистрируйтесь" : "Уже есть аккаунт? Войти";
-    registerFields.style.display = isLoginMode ? "none" : "block";
-    passwordStrength.style.display = isLoginMode ? "none" : "block";
-
-    document.querySelectorAll('.field-error').forEach(el => el.textContent = '');
-    document.getElementById("smsCodeBlock").style.display = "none";
-    generatedCode = null;
-    smsAttempts = 0;
-  });
-
-  document.getElementById("closeAuthModal").addEventListener("click", () => {
-    authModal.style.display = "none";
-    authForm.reset();
-    isLoginMode = true;
-    authTitle.textContent = "Вход";
-    authSubmitBtn.textContent = "Войти";
-    authSwitchLink.textContent = "Нет аккаунта? Зарегистрируйтесь";
-    registerFields.style.display = "none";
-    passwordStrength.style.display = "none";
-    document.getElementById("passwordStrengthBar").style.width = "0%";
-    document.getElementById("passwordStrengthText").textContent = "";
-    document.querySelectorAll('.field-error').forEach(el => el.textContent = '');
-    document.getElementById("smsCodeBlock").style.display = "none";
-    generatedCode = null;
-    smsAttempts = 0;
-  });
-
-  const authPassword = document.getElementById("authPassword");
-  authPassword.addEventListener("input", () => {
-    const val = authPassword.value;
-    const bar = document.getElementById("passwordStrengthBar");
-    const text = document.getElementById("passwordStrengthText");
-
-    let score = 0;
-    if (val.length >= 8) score++;
-    if (/[a-z]/.test(val)) score++;
-    if (/[A-Z]/.test(val)) score++;
-    if (/[0-9]/.test(val)) score++;
-    if (/[^a-zA-Z0-9]/.test(val)) score++;
-
-    if (val.length === 0) {
-      bar.style.width = "0%"; text.textContent = "";
-    } else if (score <= 2) {
-      bar.style.width = "33%"; bar.style.backgroundColor = "#dc3545"; 
-      text.textContent = "Слабый пароль (добавьте заглавные буквы и цифры)";
-    } else if (score <= 4) {
-      bar.style.width = "66%"; bar.style.backgroundColor = "#ffc107"; 
-      text.textContent = "Средний пароль (добавьте спецсимволы)";
-    } else {
-      bar.style.width = "100%"; bar.style.backgroundColor = "#28a745"; 
-      text.textContent = "Отличный пароль! Взломать будет сложно.";
-    }
-  });
-
-  document.getElementById("getCodeBtn").addEventListener("click", async () => {
-    const name = document.getElementById("authName").value;
-    const phone = document.getElementById("authPhone").value;
-    const tgNick = document.getElementById("authTgNick").value;
-
-    document.querySelectorAll('.field-error').forEach(el => el.textContent = '');
-    let hasError = false;
-
-    if (!name) { document.getElementById("authNameError").textContent = "Введите ваше имя."; hasError = true; }
-    if (!phone || phone.replace(/\D/g, '').length < 11) { document.getElementById("authPhoneError").textContent = "Введите номер телефона полностью."; hasError = true; }
-    if (!tgNick || !tgNick.startsWith('@')) { document.getElementById("authTgNickError").textContent = "Введите ник через @ (например, @username)."; hasError = true; }
-
-    if (hasError) return;
-
-    const blockKey = "block_" + phone.replace(/\D/g, '');
-    const blockData = localStorage.getItem(blockKey);
-    if (blockData) {
-      const blockedUntil = parseInt(blockData);
-      if (Date.now() < blockedUntil) {
-        const hoursLeft = Math.ceil((blockedUntil - Date.now()) / (1000 * 60 * 60));
-        alert(`🚫 Вы заблокированы на ${hoursLeft} ч. за 3 неверные попытки.`);
-        return;
-      } else {
-        localStorage.removeItem(blockKey);
-      }
-    }
-
-    tempUserData = { name: name, phone: phone, tgNick: tgNick };
-
-    try {
-      const response = await fetch(SCRIPT_URL + "?action=requestCode&name=" + encodeURIComponent(name) + "&phone=" + encodeURIComponent(phone) + "&tgNick=" + encodeURIComponent(tgNick));
-      const data = await response.json();
-
-      if (data.status === "success") {
-        generatedCode = data.code;
-        document.getElementById("smsCodeBlock").style.display = "block";
-        alert("✅ Запрос отправлен! Код отправлен администратору. Напишите ему в Telegram, чтобы получить его.");
-      } else {
-        alert("Ошибка при отправке запроса.");
-      }
-    } catch (e) {
-      alert("Ошибка соединения. Попробуйте позже.");
-    }
-  });
-
-  authForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    document.querySelectorAll('.field-error').forEach(el => el.textContent = '');
-
-    const phone = document.getElementById("authPhone").value;
-    const password = document.getElementById("authPassword").value;
-    let hasError = false;
-
-    if (!phone || phone.replace(/\D/g, '').length < 11) {
-      document.getElementById("authPhoneError").textContent = "Введите номер телефона полностью.";
-      hasError = true;
-    }
-    if (!password) {
-      document.getElementById("authPasswordError").textContent = "Введите пароль.";
-      hasError = true;
-    } else if (password.length < 8 || !/[a-z]/.test(password) || !/[A-Z]/.test(password)) {
-      document.getElementById("authPasswordError").textContent = "Пароль должен быть от 8 символов, с заглавной и строчной буквой.";
-      hasError = true;
-    }
-
-    if (!isLoginMode) {
-      const name = document.getElementById("authName").value;
-      if (!name) { document.getElementById("authNameError").textContent = "Введите ваше имя."; hasError = true; }
-
-      const smsCode = document.getElementById("authSmsCode").value;
-      if (!generatedCode) {
-        document.getElementById("authSmsError").textContent = "Нажмите 'Получить код'.";
-        hasError = true;
-      } else if (smsCode !== generatedCode) {
-        smsAttempts++;
-        if (smsAttempts >= 3) {
-          const blockKey = "block_" + phone.replace(/\D/g, '');
-          localStorage.setItem(blockKey, Date.now() + (12 * 60 * 60 * 1000));
-          document.getElementById("authSmsError").textContent = "🚫 Превышено количество попыток. Блокировка на 12 часов.";
-          generatedCode = null;
-          document.getElementById("smsCodeBlock").style.display = "none";
-          return;
-        } else {
-          document.getElementById("authSmsError").textContent = `Неверный код. Осталось попыток: ${3 - smsAttempts}.`;
-          hasError = true;
-        }
-      }
-    }
-
-    if (hasError) return;
-
-    const email = phone.replace(/\D/g, '') + "@temp.viko";
-
-    try {
-      if (isLoginMode) {
-        await signInWithEmailAndPassword(auth, email, password);
-        authModal.style.display = "none";
-        authForm.reset();
-      } else {
-        const blockKey = "block_" + phone.replace(/\D/g, '');
-        const blockData = localStorage.getItem(blockKey);
-        if (blockData && Date.now() < parseInt(blockData)) {
-          alert("🚫 Вы заблокированы на 12 часов за неверные попытки.");
-          return;
-        }
-
-        const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-        await setDoc(doc(db, "users", userCredential.user.uid), {
-          name: tempUserData.name,
-          phone: tempUserData.phone,
-          tgNick: tempUserData.tgNick,
-          email: email,
-          isBanned: false,
-          lastBookingChange: null,
-          changeCountToday: 0,
-          lastResetDate: new Date().toDateString()
-        });
-
-        authModal.style.display = "none";
-        authForm.reset();
-        generatedCode = null;
-        smsAttempts = 0;
-        document.getElementById("smsCodeBlock").style.display = "none";
-      }
-    } catch (error) {
-      if (error.code === 'auth/email-already-in-use') {
-        document.getElementById("authPhoneError").textContent = "Этот номер уже зарегистрирован. Попробуйте войти.";
-      } else if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential') {
-        document.getElementById("authPasswordError").textContent = "Неверный номер телефона или пароль.";
-      } else {
-        document.getElementById("authPasswordError").textContent = "Ошибка: " + error.message;
-      }
-    }
-  });
-
-  document.getElementById("logoutBtn").addEventListener("click", () => {
-    signOut(auth).then(() => window.location.reload());
-  });
-
-  onAuthStateChanged(auth, async (user) => {
-    if (user) {
-      currentUser = user;
-      document.getElementById("authBlock").style.display = "none";
-      document.getElementById("profileBlock").style.display = "block";
-      document.getElementById("profileSection").style.display = "block";
-
-      const docSnap = await getDoc(doc(db, "users", user.uid));
-      if (docSnap.exists()) {
-        userProfile = docSnap.data();
-
-        if (userProfile.isBanned) {
-          document.getElementById("profileSection").innerHTML = `
-            <div style="color: red; text-align: center; padding: 50px;">
-              <h2>Ваш аккаунт забанен!</h2>
-              <p>Причина: слишком частые изменения записей за сутки.</p>
-              <button onclick="document.getElementById('logoutBtn').click()" class="btn" style="margin-top: 20px;">Выйти</button>
-            </div>
-          `;
-          return;
-        }
-
-        document.getElementById("profileName").value = userProfile.name;
-        document.getElementById("profilePhone").value = userProfile.phone;
-        document.getElementById("userNameHeader").textContent = "Привет, " + userProfile.name + "!";
-        document.getElementById("name").value = userProfile.name;
-        document.getElementById("phone").value = userProfile.phone;
-
-        if (userProfile.lastBookingChange) {
-          const lastChange = new Date(userProfile.lastBookingChange);
-          const diffHours = (new Date() - lastChange) / (1000 * 60 * 60);
-          if (diffHours < 3) {
-            const remaining = Math.ceil((3 - diffHours) * 60);
-            document.getElementById("cooldownMessage").textContent = 
-              `⏳ Вы недавно меняли запись. Следующее изменение будет доступно через ${remaining} мин.`;
-            document.getElementById("cooldownMessage").style.display = "block";
-          } else {
-            document.getElementById("cooldownMessage").style.display = "none";
-          }
-        }
-        loadUserBooking();
-      }
-    } else {
-      currentUser = null; userProfile = null; userBooking = null;
-      document.getElementById("authBlock").style.display = "block";
-      document.getElementById("profileBlock").style.display = "none";
-      document.getElementById("profileSection").style.display = "none";
-      document.getElementById("userNameHeader").textContent = "";
-      document.getElementById("name").value = "";
-      document.getElementById("phone").value = "";
-    }
-  });
-
-  async function loadUserBooking() {
-    if (!currentUser) return;
-    const q = query(collection(db, "bookings"), where("userId", "==", currentUser.uid), where("status", "==", "active"));
-    const querySnapshot = await getDocs(q);
-
-    if (!querySnapshot.empty) {
-      const docData = querySnapshot.docs[0];
-      userBooking = { id: docData.id, ...docData.data() };
-      document.getElementById("noBookingMsg").style.display = "none";
-      document.getElementById("activeBookingInfo").style.display = "block";
-      document.getElementById("displayBookingDate").textContent = userBooking.date + " в " + userBooking.time;
-
-      document.getElementById("bookingForm").style.opacity = "0.5";
-      document.getElementById("bookingForm").style.pointerEvents = "none";
-      document.getElementById("bookingBlockMessage").textContent = "У вас уже есть активная запись. Сначала отмените её, чтобы выбрать новую.";
-      document.getElementById("bookingBlockMessage").style.display = "block";
-    } else {
-      userBooking = null;
-      document.getElementById("noBookingMsg").style.display = "block";
-      document.getElementById("activeBookingInfo").style.display = "none";
-      document.getElementById("bookingForm").style.opacity = "1";
-      document.getElementById("bookingForm").style.pointerEvents = "auto";
-      document.getElementById("bookingBlockMessage").style.display = "none";
-    }
-  }
-
-  document.getElementById("updateProfileBtn").addEventListener("click", async () => {
-    if (!currentUser) return;
-    const newName = document.getElementById("profileName").value;
-    const newPhone = document.getElementById("profilePhone").value;
-    await updateDoc(doc(db, "users", currentUser.uid), { name: newName, phone: newPhone });
-    document.getElementById("name").value = newName;
-    document.getElementById("phone").value = newPhone;
-    document.getElementById("userNameHeader").textContent = "Привет, " + newName + "!";
-    alert("Профиль сохранен!");
-  });
-
-  document.getElementById("cancelBookingBtn").addEventListener("click", async () => {
-    if (!userBooking) return;
-    if (confirm("Вы уверены, что хотите отменить запись?")) {
-      await deleteDoc(doc(db, "bookings", userBooking.id));
-      fetch(SCRIPT_URL + "?action=cancel&date=" + userBooking.date + "&time=" + userBooking.time).catch(e => console.log(e));
-      alert("Запись отменена.");
-      loadUserBooking();
-    }
-  });
-
-  document.getElementById("rescheduleBtn").addEventListener("click", () => {
-    if (!currentUser || !userProfile) return;
-    if (userProfile.isBanned) { alert("Ваш аккаунт забанен."); return; }
-    if (userProfile.lastBookingChange) {
-      const lastChange = new Date(userProfile.lastBookingChange);
-      const diffHours = (new Date() - lastChange) / (1000 * 60 * 60);
-      if (diffHours < 3) {
-        const remaining = Math.ceil((3 - diffHours) * 60);
-        alert(`⏳ Вы недавно меняли запись. Следующее изменение будет доступно через ${remaining} мин.`);
-        return;
-      }
-    }
-    document.getElementById("booking").scrollIntoView({ behavior: 'smooth' });
-    document.getElementById("bookingForm").style.opacity = "1";
-    document.getElementById("bookingForm").style.pointerEvents = "auto";
-    document.getElementById("bookingBlockMessage").style.display = "none";
-  });
-
-  window.firebaseAuth = { auth, db, getDoc, doc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs, SCRIPT_URL };
-</script>
-
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html { scroll-behavior: smooth; }
-body { font-family: Arial, sans-serif; background: #f2eaff; color: #392653; line-height: 1.6; }
-header { background: #6e4b91; color: white; padding: 16px; text-align: center; position: sticky; top: 0; z-index: 10; box-shadow: 0 3px 12px #49306430; }
+body {
+  font-family: Arial, sans-serif;
+  background: #f2eaff;
+  color: #392653;
+  line-height: 1.6;
+}
+header {
+  background: #6e4b91; color: white; padding: 16px;
+  text-align: center; position: sticky; top: 0; z-index: 10;
+  box-shadow: 0 3px 12px #49306430;
+}
 .logo { font-size: 25px; font-weight: bold; letter-spacing: 2px; }
-nav { margin-top: 10px; display: flex; justify-content: center; flex-wrap: wrap; gap: 13px; }
+nav {
+  margin-top: 10px; display: flex; justify-content: center;
+  flex-wrap: wrap; gap: 13px;
+}
 nav a { color: white; text-decoration: none; font-size: 13px; }
 nav a:hover { color: #f6d5ff; }
 section { padding: 45px 20px; max-width: 900px; margin: auto; }
 h2 { text-align: center; margin-bottom: 25px; color: #704b96; }
+
 .hero { background: linear-gradient(145deg, #d8c0f3, #b99bdf); padding: 35px 25px; }
-.hero-inner { max-width: 850px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.hero-inner {
+  max-width: 850px; margin: auto; display: flex; align-items: center;
+  justify-content: space-between; gap: 20px;
+}
 .hero-text { flex: 1; text-align: left; }
 .hero h1 { font-size: 35px; line-height: 1.2; margin-bottom: 15px; color: #42275e; }
 .hero p { font-size: 17px; color: #51366d; }
-.pony { display: block; width: 210px; max-width: 40%; height: auto; object-fit: contain; background: transparent; }
-.btn { display: inline-block; margin-top: 22px; padding: 13px 27px; background: #8056a8; color: white; text-decoration: none; border: none; border-radius: 25px; cursor: pointer; font-size: 15px; }
+.pony {
+  display: block; width: 210px; max-width: 40%; height: auto;
+  object-fit: contain; background: transparent;
+}
+.btn {
+  display: inline-block; margin-top: 22px; padding: 13px 27px;
+  background: #8056a8; color: white; text-decoration: none;
+  border: none; border-radius: 25px; cursor: pointer; font-size: 15px;
+}
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .about { text-align: center; }
-.price-item { display: flex; justify-content: space-between; gap: 10px; padding: 13px 12px; border-bottom: 1px solid #d8c5ec; background: #fffaff; margin-bottom: 7px; border-radius: 10px; }
+.price-item {
+  display: flex; justify-content: space-between; gap: 10px;
+  padding: 13px 12px; border-bottom: 1px solid #d8c5ec;
+  background: #fffaff; margin-bottom: 7px; border-radius: 10px;
+}
 .promo { background: #e5d5f5; padding: 17px; border-radius: 15px; margin-bottom: 13px; }
+
 .gallery-wrap { position: relative; max-width: 550px; margin: auto; }
 .gallery { overflow: hidden; border-radius: 18px; background: #e3d5f1; }
 .gallery-track { display: flex; transition: transform 0.35s ease; }
-.gallery-slide { min-width: 100%; height: 390px; display: flex; justify-content: center; align-items: center; }
+.gallery-slide {
+  min-width: 100%; height: 390px; display: flex;
+  justify-content: center; align-items: center;
+}
 .gallery-slide img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.gallery-arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 42px; height: 42px; border: none; border-radius: 50%; background: #704b96; color: white; font-size: 25px; cursor: pointer; z-index: 2; }
-.gallery-arrow.left { left: 10px; } .gallery-arrow.right { right: 10px; }
+.gallery-arrow {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: 42px; height: 42px; border: none; border-radius: 50%;
+  background: #704b96; color: white; font-size: 25px; cursor: pointer; z-index: 2;
+}
+.gallery-arrow.left { left: 10px; }
+.gallery-arrow.right { right: 10px; }
 .gallery-dots { display: flex; justify-content: center; gap: 9px; margin-top: 15px; }
-.gallery-dot { width: 10px; height: 10px; border: none; border-radius: 50%; background: #c5addd; cursor: pointer; }
+.gallery-dot {
+  width: 10px; height: 10px; border: none; border-radius: 50%;
+  background: #c5addd; cursor: pointer;
+}
 .gallery-dot.active { background: #704b96; }
+
 .booking { background: #e5d5f5; border-radius: 20px; padding: 22px; }
 .booking label { display: block; margin-top: 15px; margin-bottom: 5px; }
-input, select { width: 100%; padding: 13px; border: 1px solid #c5addd; border-radius: 10px; background: #fffaff; color: #392653; font-size: 15px; }
+input, select {
+  width: 100%; padding: 13px; border: 1px solid #c5addd;
+  border-radius: 10px; background: #fffaff; color: #392653; font-size: 15px;
+}
 .extra-title { margin-top: 22px; font-weight: bold; color: #704b96; }
-.extra-option { display: flex; align-items: center; gap: 12px; background: #fffaff; padding: 13px; border-radius: 12px; margin-top: 9px; cursor: pointer; }
+.extra-option {
+  display: flex; align-items: center; gap: 12px; background: #fffaff;
+  padding: 13px; border-radius: 12px; margin-top: 9px; cursor: pointer;
+}
 .extra-option input { width: 19px; height: 19px; accent-color: #8056a8; flex-shrink: 0; }
 .extra-option span { flex: 1; }
 .extra-price { font-weight: bold; color: #704b96; white-space: nowrap; }
 .total-box { margin-top: 18px; padding: 15px; border-radius: 12px; background: #fffaff; }
 .total-line { display: flex; justify-content: space-between; gap: 10px; }
+
 .slots { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; margin-bottom: 20px; }
-.slot { padding: 10px 20px; border: 1px solid #c5addd; border-radius: 20px; background: #fffaff; color: #392653; cursor: pointer; font-size: 15px; transition: 0.2s; }
+.slot {
+  padding: 10px 20px; border: 1px solid #c5addd; border-radius: 20px;
+  background: #fffaff; color: #392653; cursor: pointer; font-size: 15px;
+  transition: 0.2s;
+}
 .slot:hover:not(.busy) { background: #d8c0f3; }
 .slot.selected { background: #704b96; color: white; border-color: #704b96; }
-.slot.busy { background: #ffdede; color: #cc0000; border-color: #ffb3b3; cursor: not-allowed; text-decoration: line-through; font-weight: bold; }
-.contacts { text-align: center; }
-.contacts a { display: inline-block; margin: 10px; color: #704b96; font-weight: bold; text-decoration: none; font-size: 18px; }
-.contacts a:hover { text-decoration: underline; }
-footer { text-align: center; padding: 20px; background: #6e4b91; color: white; margin-top: 30px; }
-.modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 100; justify-content: center; align-items: center; }
-.modal-content { background: white; padding: 30px; border-radius: 15px; width: 90%; max-width: 400px; position: relative; }
-.modal-content h2 { margin-bottom: 15px; }
-.modal-content input { margin-bottom: 5px; }
-.close-modal { position: absolute; top: 10px; right: 15px; font-size: 24px; cursor: pointer; color: #704b96; background: none; border: none; font-weight: bold; }
-.close-modal:hover { color: #ff0000; }
-.profile-section { background: #fffaff; border-radius: 15px; padding: 20px; margin-top: 20px; border: 1px solid #e5d5f5; }
-#userNameHeader { font-size: 14px; margin-top: 10px; background: #8056a8; display: inline-block; padding: 5px 15px; border-radius: 15px; }
-#activeBookingInfo { background: #d4edda; border: 1px solid #c3e6cb; padding: 15px; border-radius: 10px; margin-top: 15px; }
-.action-btns { display: flex; gap: 10px; margin-top: 10px; }
-.action-btns button { padding: 10px 15px; border-radius: 8px; border: none; cursor: pointer; font-weight: bold; }
-.btn-danger { background: #dc3545; color: white; }
-.btn-warning { background: #ffc107; color: #333; }
-#cooldownMessage { display: none; background: #ffebee; color: #c62828; padding: 10px; border-radius: 10px; margin-top: 10px; font-size: 14px; }
-#bookingBlockMessage { display: none; color: #c62828; font-weight: bold; margin-bottom: 10px; }
 
-.field-error { color: red; font-size: 12px; display: block; margin-top: 2px; margin-bottom: 5px; min-height: 15px; }
-#passwordStrength { display: none; margin-top: 5px; }
-.strength-bar-container { height: 6px; background: #e0e0e0; border-radius: 3px; width: 100%; margin-top: 5px; }
-#passwordStrengthBar { height: 100%; width: 0%; border-radius: 3px; transition: width 0.3s, background-color 0.3s; }
-#passwordStrengthText { font-size: 12px; margin-top: 3px; color: #666; }
+/* Стиль для забронированных слотов */
+.slot.busy { 
+  background: #ffdede; 
+  color: #cc0000; 
+  border-color: #ffb3b3; 
+  cursor: not-allowed; 
+  text-decoration: line-through; 
+  font-weight: bold;
+}
+
+.contacts { text-align: center; }
+.contacts a {
+  display: inline-block; margin: 10px; color: #704b96;
+  font-weight: bold; text-decoration: none; font-size: 18px;
+}
+.contacts a:hover { text-decoration: underline; }
+
+footer { text-align: center; padding: 20px; background: #6e4b91; color: white; margin-top: 30px; }
 </style>
 </head>
 <body>
 
-<div class="modal" id="authModal">
-  <div class="modal-content">
-    <button class="close-modal" id="closeAuthModal">&times;</button>
-    <h2 id="authTitle">Вход</h2>
-    <form id="authForm">
-
-      <div id="registerFields" style="display:none;">
-        <label>Ваше имя</label>
-        <input type="text" id="authName" placeholder="Имя">
-        <span class="field-error" id="authNameError"></span>
-
-        <label>Ваш Telegram</label>
-        <input type="text" id="authTgNick" placeholder="@username">
-        <span class="field-error" id="authTgNickError"></span>
-      </div>
-
-      <label>Номер телефона</label>
-      <input type="tel" id="authPhone" placeholder="+7 (___) ___-__-__">
-      <span class="field-error" id="authPhoneError"></span>
-
-      <div id="smsCodeBlock" style="display:none; margin-top:10px;">
-        <label>Код подтверждения</label>
-        <input type="text" id="authSmsCode" placeholder="0000">
-        <span class="field-error" id="authSmsError"></span>
-        <button type="button" id="getCodeBtn" style="background: #6e4b91; color: white; border: none; padding: 8px 15px; border-radius: 8px; cursor: pointer; margin-top: 5px; font-size: 12px;">Получить код</button>
-      </div>
-
-      <label style="margin-top: 10px; display: block;">Пароль</label>
-      <input type="password" id="authPassword" required placeholder="******">
-      <span class="field-error" id="authPasswordError"></span>
-
-      <div id="passwordStrength">
-        <div class="strength-bar-container">
-          <div id="passwordStrengthBar"></div>
-        </div>
-        <div id="passwordStrengthText"></div>
-      </div>
-
-      <button type="submit" class="btn" style="width:100%; margin-top:15px;" id="authSubmitBtn">Войти</button>
-      <div style="color:red; font-size:13px; margin-top:10px;" id="authError"></div>
-      <p style="text-align:center; margin-top:15px; font-size:13px;">
-        <a href="#" id="authSwitchLink" style="color:#704b96;">Нет аккаунта? Зарегистрируйтесь</a>
-      </p>
-    </form>
-  </div>
-</div>
-
 <header>
   <div class="logo">Viko_Lashes</div>
-  <div id="authBlock" style="margin-top:10px;">
-    <button class="btn" style="padding:8px 15px; margin:0; font-size:13px;" onclick="document.getElementById('authModal').style.display='flex'">Войти / Регистрация</button>
-  </div>
-  <div id="profileBlock" style="display:none; margin-top:10px;">
-    <div id="userNameHeader">Привет!</div>
-    <button id="logoutBtn" style="background:none; border:none; color:#ffb3b3; font-size:12px; cursor:pointer; margin-top:5px;">Выйти</button>
-  </div>
   <nav>
     <a href="#about">О нас</a>
     <a href="#price">Услуги</a>
@@ -515,3 +135,503 @@ footer { text-align: center; padding: 20px; background: #6e4b91; color: white; m
     <a href="#contacts">Контакты</a>
   </nav>
 </header>
+
+<section class="hero">
+  <div class="hero-inner">
+    <div class="hero-text">
+      <h1>Идеальные ресницы для твоих глаз</h1>
+      <p>Профессиональное наращивание ресниц с учетом твоих пожеланий. Подчеркни свою естественную красоту!</p>
+      <a href="#booking" class="btn">Записаться онлайн</a>
+    </div>
+    <img src="images/pony.png.PNG" alt="Пони" class="pony">
+  </div>
+</section>
+
+<section id="about" class="about">
+  <h2>Почему выбирают меня?</h2>
+  <p>Я создаю идеальные ресницы с учетом индивидуальных особенностей твоих глаз и лица. Использую только качественные гипоаллергенные материалы. В работе главное — комфорт и безопасность клиента.</p>
+</section>
+
+<section id="price">
+  <h2>Стоимость услуг</h2>
+  <div class="price-item"><span>Классика</span><b>1000 ₽</b></div>
+  <div class="price-item"><span>1,5D</span><b>1100 ₽</b></div>
+  <div class="price-item"><span>2D</span><b>1300 ₽</b></div>
+  <div class="price-item"><span>3D</span><b>1500 ₽</b></div>
+  <div class="price-item"><span>Мокрый эффект</span><b>1400 ₽</b></div>
+</section>
+
+<section id="gallery">
+  <h2>Мои работы</h2>
+  <div class="gallery-wrap">
+    <button class="gallery-arrow left" id="prevPhoto">&#10094;</button>
+    <div class="gallery">
+      <div class="gallery-track" id="galleryTrack">
+        <div class="gallery-slide"><img src="images/1.jpg" alt="Фото 1"></div>
+        <div class="gallery-slide"><img src="images/2.jpg" alt="Фото 2"></div>
+        <div class="gallery-slide"><img src="images/3.jpg" alt="Фото 3"></div>
+      </div>
+    </div>
+    <button class="gallery-arrow right" id="nextPhoto">&#10095;</button>
+  </div>
+  <div class="gallery-dots" id="galleryDots"></div>
+</section>
+
+<section id="booking">
+  <h2>Онлайн-запись</h2>
+  <div class="booking">
+    <p>Выбери дату, время и желаемый эффект.</p>
+    <div class="promo" style="margin-top:14px">
+      <b>Расписание</b>
+      <p>Пн–Пт: 14:00 и 18:00</p>
+      <p>Сб–Вс: 10:00, 14:20 и 18:30</p>
+    </div>
+
+    <label for="date">Дата записи</label>
+    <input type="date" id="date">
+
+    <div id="slotMessage" style="margin-top: 10px;">Сначала выбери дату.</div>
+    <div class="slots" id="slots"></div>
+
+    <form id="bookingForm" method="POST" target="telegramFrame">
+      <label for="name">Твоё имя</label>
+      <input id="name" name="name" required placeholder="Как тебя зовут?">
+
+      <label for="phone">Номер телефона</label>
+      <input id="phone" name="phone" type="tel" required placeholder="+7">
+
+      <label for="effect">Основной эффект</label>
+      <select id="effect" name="effect" required>
+        <option value="">Выбрать эффект</option>
+        <option value="Классика">Классика — 1000 ₽</option>
+        <option value="1,5D">1,5D — 1100 ₽</option>
+        <option value="2D">2D — 1300 ₽</option>
+        <option value="3D">3D — 1500 ₽</option>
+        <option value="Мокрый эффект">Мокрый эффект — 1400 ₽</option>
+      </select>
+
+      <div class="extra-title">Дополнительные эффекты</div>
+      <label class="extra-option">
+        <input type="checkbox" name="extras" value="Лучи (+200 ₽)" data-price="200">
+        <span>Лучи</span><span class="extra-price">+200 ₽</span>
+      </label>
+      <label class="extra-option">
+        <input type="checkbox" name="extras" value="Цветные ресницы (+200 ₽)" data-price="200">
+        <span>Цветные ресницы</span><span class="extra-price">+200 ₽</span>
+      </label>
+
+      <div class="total-box">
+        <div class="total-line"><span>Основная услуга:</span><b id="basePrice">0 ₽</b></div>
+        <div class="total-line"><span>Дополнения:</span><b id="extraPrice">0 ₽</b></div>
+        <div class="total-line" style="margin-top:10px;font-size:19px"><span>Итого:</span><b id="totalPrice">0 ₽</b></div>
+      </div>
+
+      <input type="hidden" id="chosenDate" name="date">
+      <input type="hidden" id="chosenTime" name="time">
+      <input type="hidden" id="totalHidden" name="total">
+
+      <button class="btn" type="submit" id="submitBtn" disabled>Записаться</button>
+      <div id="formMessage" style="margin-top: 10px; font-weight: bold; color: #704b96;" role="status" aria-live="polite"></div>
+    </form>
+
+    <iframe name="telegramFrame" id="telegramFrame" style="display:none"></iframe>
+  </div>
+</section>
+
+<section id="contacts" class="contacts">
+  <h2>Контакты</h2>
+  <p>Буду рада видеть тебя!</p>
+  <a href="tel:+79590224743">+7 (959) 022-47-43</a><br>
+  <a href="https://t.me/viko_lashess" target="_blank" rel="noopener">Telegram</a>
+  <a href="https://vk.ru/viko_lashess" target="_blank" rel="noopener">ВКонтакте</a>
+</section>
+
+<footer>© Viko_Lashes</footer>
+
+<script>
+// ==========================================
+// ⚠️ ССЫЛКА НА ВАШ GOOGLE SCRIPT (если меняли — вставьте новую)
+// ==========================================
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwQRkIftzZb61uif6tUYF40mGYbC6sgZsiF1lhV7CycR7xqp-vXSKH80CzThP9EfDT8fQ/exec";
+
+// ==========================================
+// 🔥 ВШИТЫЕ СТАРЫЕ БРОНИ (по вашему списку)
+// ==========================================
+const hardcodedBookings = [
+  { date: "2026-12-13", time: "14:20" },
+  { date: "2026-12-19", time: "10:00" },
+  { date: "2026-12-19", time: "14:20" },
+  { date: "2026-12-20", time: "10:00" },
+  { date: "2026-12-20", time: "14:20" },
+  { date: "2026-12-22", time: "14:00" },
+  { date: "2026-12-23", time: "14:00" },
+  { date: "2026-12-27", time: "10:00" }
+];
+
+// Галерея
+const galleryTrack = document.getElementById("galleryTrack");
+const slides = document.querySelectorAll(".gallery-slide");
+const dotsBlock = document.getElementById("galleryDots");
+let currentPhoto = 0;
+let touchStartX = 0;
+
+if (dotsBlock && slides.length > 0) {
+  slides.forEach(function(slide, index) {
+    const dot = document.createElement("button");
+    dot.className = "gallery-dot";
+    dot.setAttribute("aria-label", "Фото " + (index + 1));
+    dot.addEventListener("click", function() { showPhoto(index); });
+    dotsBlock.appendChild(dot);
+  });
+
+  const dots = document.querySelectorAll(".gallery-dot");
+
+  window.showPhoto = function(index) {
+    currentPhoto = (index + slides.length) % slides.length;
+    galleryTrack.style.transform = "translateX(-" + currentPhoto * 100 + "%)";
+    dots.forEach(function(dot, i) {
+      dot.classList.toggle("active", i === currentPhoto);
+    });
+  }
+
+  const prevBtn = document.getElementById("prevPhoto");
+  const nextBtn = document.getElementById("nextPhoto");
+  if(prevBtn) prevBtn.addEventListener("click", function() { showPhoto(currentPhoto - 1); });
+  if(nextBtn) nextBtn.addEventListener("click", function() { showPhoto(currentPhoto + 1); });
+  
+  const gallery = document.querySelector(".gallery");
+  if(gallery) {
+    gallery.addEventListener("touchstart", function(event) {
+      touchStartX = event.changedTouches[0].screenX;
+    }, { passive: true });
+    gallery.addEventListener("touchend", function(event) {
+      const difference = touchStartX - event.changedTouches[0].screenX;
+      if (Math.abs(difference) > 40) showPhoto(currentPhoto + (difference > 0 ? 1 : -1));
+    }, { passive: true });
+  }
+
+  showPhoto(0);
+  setInterval(function() { showPhoto(currentPhoto + 1); }, 5000);
+}
+
+// Стоимость услуг
+const effectPrices = {
+  "Классика": 1000,
+  "1,5D": 1100,
+  "2D": 1300,
+  "3D": 1500,
+  "Мокрый эффект": 1400
+};
+
+const effectSelect = document.getElementById("effect");
+const extraCheckboxes = document.querySelectorAll('input[name="extras"]');
+
+function updatePrice() {
+  const base = effectPrices[effectSelect.value] || 0;
+  let extras = 0;
+
+  extraCheckboxes.forEach(function(item) {
+    if (item.checked) extras += Number(item.dataset.price);
+  });
+
+  document.getElementById("basePrice").textContent = base + " ₽";
+  document.getElementById("extraPrice").textContent = extras + " ₽";
+  document.getElementById("totalPrice").textContent = (base + extras) + " ₽";
+  document.getElementById("totalHidden").value = base + extras;
+}
+
+if(effectSelect) {
+  effectSelect.addEventListener("change", updatePrice);
+  extraCheckboxes.forEach(function(item) { item.addEventListener("change", updatePrice); });
+  updatePrice();
+}
+
+// Выбор даты и времени
+const dateInput = document.getElementById("date");
+const slotsBlock = document.getElementById("slots");
+const slotMessage = document.getElementById("slotMessage");
+const submitBtn = document.getElementById("submitBtn");
+const bookingForm = document.getElementById("bookingForm");
+const formMessage = document.getElementById("formMessage");
+
+function getLocalDateString(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return year + "-" + month + "-" + day;
+}
+
+function updateMinimumDate() {
+  if(dateInput) dateInput.min = getLocalDateString(new Date());
+}
+updateMinimumDate();
+
+let selectedTime = "";
+let requestNumber = 0;
+let currentBookings = [];
+let submittingBooking = false;
+
+function getLocalBookedSlots() {
+  try { return JSON.parse(localStorage.getItem("vikoBookedSlots") || "[]"); }
+  catch (error) { return []; }
+}
+
+function rememberLocalBooking(date, time) {
+  const key = date + "|" + time;
+  const saved = getLocalBookedSlots();
+  if (!saved.includes(key)) saved.push(key);
+  try { localStorage.setItem("vikoBookedSlots", JSON.stringify(saved)); } catch (error) {}
+}
+
+function isLocallyBooked(date, time) {
+  return getLocalBookedSlots().includes(date + "|" + time);
+}
+
+// 🔥 ИСПРАВЛЕННОЕ РАСПИСАНИЕ ПО ВАШЕМУ ЗАПРОСУ
+function getTimes(date) {
+  const day = new Date(date + "T12:00:00").getDay();
+  // Пн-Пт (1-5): 14:00 и 18:00
+  if (day >= 1 && day <= 5) return ["14:00", "18:00"];
+  // Сб-Вс (0, 6): 10:00, 14:20, 18:30
+  return ["10:00", "14:20", "18:30"];
+}
+
+function isPastDate(date) {
+  return date < getLocalDateString(new Date());
+}
+
+function isPastTime(date, time) {
+  const chosenDateTime = new Date(date + "T" + time + ":00");
+  return chosenDateTime <= new Date();
+}
+
+function clearSelectedSlot() {
+  selectedTime = "";
+  if(submitBtn) submitBtn.disabled = true;
+  if(document.getElementById("chosenDate")) document.getElementById("chosenDate").value = "";
+  if(document.getElementById("chosenTime")) document.getElementById("chosenTime").value = "";
+}
+
+function showSlots(date) {
+  const currentRequest = ++requestNumber;
+  if(slotsBlock) slotsBlock.innerHTML = "";
+  clearSelectedSlot();
+  if(formMessage) formMessage.textContent = "";
+
+  if (!date) {
+    if(slotMessage) slotMessage.textContent = "Сначала выбери дату.";
+    return;
+  }
+
+  updateMinimumDate();
+  if (isPastDate(date)) {
+    if(slotMessage) slotMessage.textContent = "Извините, нельзя записаться на прошедшую дату.";
+    if(dateInput) dateInput.value = "";
+    return;
+  }
+
+  if(slotMessage) slotMessage.textContent = "Загружаем расписание...";
+  const callbackName = "bookingCallback" + currentRequest;
+
+  // Функция, которая срабатывает, когда Google Script отдает данные из таблицы
+  window[callbackName] = function(bookings) {
+    delete window[callbackName];
+    if (currentRequest !== requestNumber) return;
+
+    currentBookings = Array.isArray(bookings) ? bookings : [];
+    if(slotsBlock) slotsBlock.innerHTML = "";
+    const times = getTimes(date);
+
+    times.forEach(function(time) {
+      // Проверяем: занято ли время в таблице, в localStorage или во вшитом списке
+      const bookedInSheet = currentBookings.some(function(item) {
+        return item.date === date && item.time === time;
+      });
+      const bookedLocal = isLocallyBooked(date, time);
+      const bookedHardcoded = hardcodedBookings.some(function(item) {
+        return item.date === date && item.time === time;
+      });
+      
+      const alreadyBooked = bookedInSheet || bookedLocal || bookedHardcoded;
+      const timePassed = isPastTime(date, time);
+      const busy = alreadyBooked || timePassed;
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = busy ? "slot busy" : "slot";
+      
+      // Меняем текст на "Забронировано"
+      button.textContent = alreadyBooked
+        ? time + " — Забронировано"
+        : timePassed
+          ? time + " — Время прошло"
+          : time;
+
+      if (busy) {
+        button.disabled = true;
+      } else {
+        button.addEventListener("click", function() {
+          document.querySelectorAll(".slot").forEach(function(el) {
+            el.classList.remove("selected");
+          });
+          button.classList.add("selected");
+          selectedTime = time;
+          if(document.getElementById("chosenDate")) document.getElementById("chosenDate").value = date;
+          if(document.getElementById("chosenTime")) document.getElementById("chosenTime").value = time;
+          if(submitBtn) submitBtn.disabled = false;
+          if(formMessage) formMessage.textContent = "";
+        });
+      }
+
+      if(slotsBlock) slotsBlock.appendChild(button);
+    });
+
+    // Проверяем, есть ли хоть один свободный слот
+    const allUnavailable = times.every(function(time) {
+      const bookedInSheet = currentBookings.some(function(item) {
+        return item.date === date && item.time === time;
+      });
+      const bookedLocal = isLocallyBooked(date, time);
+      const bookedHardcoded = hardcodedBookings.some(function(item) {
+        return item.date === date && item.time === time;
+      });
+      return bookedInSheet || bookedLocal || bookedHardcoded || isPastTime(date, time);
+    });
+
+    if(slotMessage) {
+      slotMessage.textContent = allUnavailable
+        ? "На эту дату свободного времени нет."
+        : "Выбери свободное время:";
+    }
+  };
+
+  const script = document.createElement("script");
+  script.src = SCRIPT_URL + "?callback=" + callbackName + "&t=" + Date.now();
+
+  script.onerror = function() {
+    if (currentRequest === requestNumber) {
+      if(slotMessage) slotMessage.textContent = "Не удалось загрузить расписание из таблицы. Проверьте подключение.";
+      
+      // Даже если таблица не ответила, отрисуем слоты с учетом вшитых данных
+      if(slotsBlock) {
+        slotsBlock.innerHTML = "";
+        const times = getTimes(date);
+        times.forEach(function(time) {
+          const bookedHardcoded = hardcodedBookings.some(function(item) {
+            return item.date === date && item.time === time;
+          }) || isLocallyBooked(date, time);
+          const busy = bookedHardcoded || isPastTime(date, time);
+          
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = busy ? "slot busy" : "slot";
+          button.textContent = busy ? time + " — Забронировано" : time;
+          if (busy) button.disabled = true;
+          else {
+            button.addEventListener("click", function() {
+              document.querySelectorAll(".slot").forEach(el => el.classList.remove("selected"));
+              button.classList.add("selected");
+              selectedTime = time;
+              document.getElementById("chosenDate").value = date;
+              document.getElementById("chosenTime").value = time;
+              submitBtn.disabled = false;
+            });
+          }
+          slotsBlock.appendChild(button);
+        });
+      }
+    }
+    delete window[callbackName];
+    script.remove();
+  };
+
+  document.body.appendChild(script);
+  script.onload = function() { script.remove(); };
+}
+
+if(dateInput) {
+  dateInput.addEventListener("change", function() {
+    showSlots(dateInput.value);
+  });
+}
+
+if(bookingForm) {
+  bookingForm.action = SCRIPT_URL;
+
+  bookingForm.addEventListener("submit", function(e) {
+    updateMinimumDate();
+
+    const date = dateInput.value;
+    const time = selectedTime;
+
+    if (!date || isPastDate(date)) {
+      e.preventDefault();
+      clearSelectedSlot();
+      if(formMessage) formMessage.textContent = "Нельзя записаться на прошедшую дату. Выбери другую дату.";
+      return;
+    }
+
+    if (!time) {
+      e.preventDefault();
+      if(formMessage) formMessage.textContent = "Сначала выбери свободное время.";
+      return;
+    }
+
+    if (isPastTime(date, time)) {
+      e.preventDefault();
+      showSlots(date);
+      if(formMessage) formMessage.textContent = "Это время уже прошло. Выбери другое.";
+      return;
+    }
+
+    const slotTaken = currentBookings.some(function(item) {
+      return item.date === date && item.time === time;
+    });
+
+    if (slotTaken) {
+      e.preventDefault();
+      showSlots(date);
+      if(formMessage) formMessage.textContent = "Извините, это время только что забронировали. Пожалуйста, выберите другое.";
+      return;
+    }
+    
+    updatePrice();
+    submittingBooking = true;
+    if(submitBtn) submitBtn.disabled = true;
+
+    const chosenSlotButton = Array.from(document.querySelectorAll(".slot")).find(function(button) {
+      return button.textContent.trim() === time || button.textContent.indexOf(time) === 0;
+    });
+    if (chosenSlotButton) {
+      chosenSlotButton.disabled = true;
+      chosenSlotButton.classList.remove("selected");
+      chosenSlotButton.classList.add("busy");
+      chosenSlotButton.textContent = time + " — Забронировано";
+    }
+    if(formMessage) formMessage.textContent = "Отправляем заявку...";
+
+    document.getElementById("telegramFrame").onload = function() {
+      if (!submittingBooking) return;
+      submittingBooking = false;
+      
+      rememberLocalBooking(date, time);
+      clearSelectedSlot();
+      
+      if(formMessage) formMessage.textContent = "Заявка отправлена! Ожидайте подтверждения.";
+      if(slotMessage) slotMessage.textContent = "Обновляем расписание...";
+      
+      setTimeout(function() {
+        showSlots(date);
+      }, 1000);
+    };
+  });
+}
+
+setInterval(function() {
+  if (!submittingBooking && dateInput && dateInput.value && !isPastDate(dateInput.value)) {
+    showSlots(dateInput.value);
+  }
+}, 15000);
+</script>
+</body>
+</html>
